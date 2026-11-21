@@ -169,7 +169,9 @@ hl.bind(mainMod .. " + return", hl.dsp.exec_cmd(terminal), { repeating = true })
 hl.bind(mainMod .. " + Q", hl.dsp.window.close(), { repeating = true })
 hl.bind(mainMod .. " + E", hl.dsp.layout("togglesplit"))
 hl.bind(mainMod .. " + SHIFT + C", hl.dsp.exit())
-hl.bind(mainMod .. " + R", hl.dsp.exec_cmd(terminal .. " -e " .. fileManager))
+hl.bind(mainMod .. " + R", hl.dsp.exec_cmd(
+    terminal .. " -e zsh -ic 'lfcd; exec zsh'"
+))
 hl.bind(mainMod .. " + SHIFT + SPACE", function()
 	hl.dispatch(hl.dsp.window.float({ action = "toggle" }))
 	hl.dispatch(hl.dsp.window.resize({ x = 1000, y = 1000, exact = true }))
