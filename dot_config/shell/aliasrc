@@ -43,7 +43,7 @@ alias \
   trem="transmission-remote" \
   YT="youtube-viewer" \
   sdn="shutdown -h now" \
-  e='emacs' \
+  e='helix' \
   v='nvim' \
   hx='helix' \
   p="pacman" \
