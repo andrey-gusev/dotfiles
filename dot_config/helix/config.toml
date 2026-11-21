@@ -17,3 +17,15 @@ wrap-indicator = "↪ "
 [keys.normal]
 X = "select_line_above"
 
+[editor.whitespace]
+render = { space = "none", tab = "all" }
+
+[editor.whitespace.characters]
+space = "·"
+tab = "→"
+tabpad = "·"
+
+[editor.cursor-shape]
+insert = "bar"
+normal = "block"
+select = "underline"
