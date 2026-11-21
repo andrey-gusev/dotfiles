@@ -75,6 +75,11 @@ hl.config({
 		},
 	},
 
+	cursor = {
+		zoom_factor = 1.0,
+		zoom_disable_aa = true,
+	},
+
 	dwindle = {
 		force_split = 1,
 		preserve_split = true,
@@ -274,6 +279,42 @@ hl.bind(mainMod .. " + mouse_down", hl.dsp.focus({ workspace = "e+1" }))
 hl.bind(mainMod .. " + X", hl.dsp.focus({ workspace = "e+1" }))
 hl.bind(mainMod .. " + mouse_up", hl.dsp.focus({ workspace = "e-1" }))
 hl.bind(mainMod .. " + Z", hl.dsp.focus({ workspace = "e-1" }))
+
+-- Screen magnifier
+local zoom = hl.get_config("cursor.zoom_factor") or 1.0
+
+local function adjust_zoom(direction)
+	if direction == "out" then
+		zoom = math.min(zoom * 2.0, 5.0)
+	else
+		zoom = math.max(zoom / 2.0, 1.0)
+	end
+
+	hl.config({
+		cursor = {
+			zoom_factor = zoom,
+		},
+	})
+end
+
+-- SUPER + Mouse Wheel
+hl.bind("SUPER + mouse_down", function()
+	adjust_zoom("in")
+end)
+
+hl.bind("SUPER + mouse_up", function()
+	adjust_zoom("out")
+end)
+
+-- Reset zoom
+hl.bind("SUPER + SHIFT + Z", function()
+	zoom = 1.0
+	hl.config({
+		cursor = {
+			zoom_factor = zoom,
+		},
+	})
+end)
 
 -- Мышь
 hl.bind(mainMod .. " + mouse:272", hl.dsp.window.drag(), { mouse = true })
