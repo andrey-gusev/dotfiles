@@ -27,6 +27,7 @@ alias \
   cfw="chezmoi edit ~/.config/waybar/config.jsonc" \
   cfws="chezmoi edit ~/.config/waybar/style.css" \
   sc="chezmoi edit ~/.local/bin/" \
+  cha="cha -V" \
   g="git" \
   lg="lazygit" \
   ga="git add" \
