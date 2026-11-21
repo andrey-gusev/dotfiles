@@ -104,6 +104,7 @@ map <c-y> up
 map V push :!nvim<space>
 
 map W $setsid -f $TERMINAL >/dev/null 2>&1
+map P $printf '%s' "$PWD" | wl-copy
 
 map U $printf "%s" "$fx" | wl-copy
 map u $printf "%s" "$fx" | sed 's/.*\///' | wl-copy
