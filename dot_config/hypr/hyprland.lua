@@ -277,9 +277,7 @@ for i = 1, 10 do
 end
 
 -- Скролл воркспейсов
-hl.bind(mainMod .. " + mouse_down", hl.dsp.focus({ workspace = "e+1" }))
 hl.bind(mainMod .. " + X", hl.dsp.focus({ workspace = "e+1" }))
-hl.bind(mainMod .. " + mouse_up", hl.dsp.focus({ workspace = "e-1" }))
 hl.bind(mainMod .. " + Z", hl.dsp.focus({ workspace = "e-1" }))
 
 -- Screen magnifier
