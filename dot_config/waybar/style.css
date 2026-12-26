@@ -1,60 +1,65 @@
 @import url("../../.cache/wal/colors-waybar.css");
 
 * {
-    font-family: "JetBrains Mono", "Noto Color Emoji";
-    /* font-family: "Dejavu Sans Mono", "Noto Color Emoji"; */
-    font-weight: bold;
-    font-size: 12px;
-    min-height: 0;
-    border: none;
-    margin: 0;
-    padding: 0;
+  font-family: "JetBrains Mono", "Noto Color Emoji";
+  /* font-family: "Iosevka", "Noto Color Emoji"; */
+  /* font-family: "Dejavu Sans Mono", "Noto Color Emoji"; */
+  font-weight: normal;
+  font-size: 12px;
+  min-height: 0;
+  border: none;
+  margin: 0;
+  padding: 0;
 }
 
 .module {
-    background: transparent;
-    padding: 0 10px;
-    color: @color10;
+  background: transparent;
+  padding: 0 10px;
+  color: @color10;
 }
 
 #workspaces {
-    padding: 0;
+  padding: 0;
 }
 
 #tray {
-    padding: 0 5px;
+  padding: 0 5px;
 }
 
 #tray > .passive {
-    -gtk-icon-effect: dim;
+  -gtk-icon-effect: dim;
 }
 
 #tray > .active {
-    -gtk-icon-effect: highlight;
+  -gtk-icon-effect: highlight;
 }
 
 window#waybar {
-    background: @background;
+  background: @background;
+}
+
+#workspaces .workspace-label {
+  font-weight: bold;
 }
 
 #workspaces button {
-    color: @color8;
-    border: none;
-    border-radius: 0px;
-    min-width: 20px;
-    min-height: 20px;
+  color: @color8;
+  border: none;
+  border-radius: 0px;
+  min-width: 20px;
+  min-height: 20px;
 }
 
 #workspaces button:hover,
 #workspaces button.active {
-    background: @color10;
-    color: @background;
-    box-shadow: none;
-    text-shadow: none;
-    outline: none;
+  background: @color10;
+  color: @background;
+  box-shadow: none;
+  text-shadow: none;
+  outline: none;
 }
 
 #workspaces button.urgent {
-    background: @color3;
-    color: @foreground;
+  background: @color3;
+  color: @foreground;
 }
