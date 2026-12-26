@@ -2,3 +2,24 @@
     type = "git-repo"
     url = "https://github.com/andrey-gusev/nvim.git"
     refreshPeriod = "24h"
+
+[".zshenv"]
+    type = "file"
+    url = "https://raw.githubusercontent.com/andrey-gusev/zsh-config/main/.zshenv"
+    refreshPeriod = "168h"
+
+[".config/shell"]
+    type = "archive"
+    url = "https://github.com/andrey-gusev/zsh-config/archive/main.tar.gz"
+    stripComponents = 3
+    include = ["*/.config/shell/**"]
+    exact = true
+    refreshPeriod = "168h"
+
+[".config/zsh"]
+    type = "archive"
+    url = "https://github.com/andrey-gusev/zsh-config/archive/main.tar.gz"
+    stripComponents = 3
+    include = ["*/.config/zsh/**"]
+    exact = true
+    refreshPeriod = "168h"
