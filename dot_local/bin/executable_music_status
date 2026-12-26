@@ -1,0 +1,41 @@
+#!/bin/bash
+# Максимальная длина (можно менять)
+
+MAX_ARTIST=25
+MAX_TITLE=25
+
+# Получаем статус и метаданные
+status=$(playerctl status 2>/dev/null)
+artist=$(playerctl metadata artist 2>/dev/null)
+title=$(playerctl metadata title 2>/dev/null)
+
+# Если нет активного плеера
+if [[ -z "$status" || "$status" == "Stopped" ]]; then
+  echo ""
+  exit 0
+fi
+
+# Значок в зависимости от статуса
+if [[ "$status" == "Playing" ]]; then
+  icon="|>"
+else
+  icon="||"
+fi
+
+# Функция обрезки строки
+truncate() {
+  local str="$1"
+  local max="$2"
+  if ((${#str} > max)); then
+    echo "${str:0:$((max - 3))}..."
+  else
+    echo "$str"
+  fi
+}
+
+# Обрезаем
+artist=$(truncate "$artist" $MAX_ARTIST)
+title=$(truncate "$title" $MAX_TITLE)
+
+# Выводим результат
+echo "$icon $artist — $title"
