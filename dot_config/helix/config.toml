@@ -11,19 +11,19 @@ default-yank-register = "+"
 
 [editor.soft-wrap]
 enable = true
-wrap-at-text-width = true
+wrap-at-text-width = false
 wrap-indicator = "↪ "
 
 [keys.normal]
 X = "select_line_above"
 
-[editor.whitespace]
-render = { space = "none", tab = "all" }
+# [editor.whitespace]
+# render = { space = "none", tab = "all" }
 
-[editor.whitespace.characters]
-space = "·"
-tab = "→"
-tabpad = "·"
+# [editor.whitespace.characters]
+# space = "·"
+# tab = "→"
+# tabpad = "·"
 
 [editor.cursor-shape]
 insert = "bar"
