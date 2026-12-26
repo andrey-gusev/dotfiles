@@ -4,6 +4,8 @@ window {
 configuration {
     modi: "drun,run,window";
     show-icons: true;
-    font: "FiraCode Nerd Font 12";
+    // font: "FiraCode Nerd Font 12";
+    font: "JetBrains Mono 12";
+    display-drun: "";
 }
 @theme "~/.cache/wal/colors-rofi-light.rasi"
