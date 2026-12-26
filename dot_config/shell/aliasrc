@@ -14,7 +14,7 @@ se() {
 alias \
   ll="ls -l" \
   la="ls -la" \
-  alias foot="footclient" \
+  man="man -L ru_RU" \
   ca="chezmoi apply" \
   cu="chezmoi update" \
   cdc="cd ~/.local/share/chezmoi/" \
