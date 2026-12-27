@@ -1,7 +1,7 @@
 # set guioptions "s"
 set statusbar-h-padding 0
 set statusbar-v-padding 0
-set recolor true
+set recolor false
 set recolor-keephue true
 set window-title-basename true
 set scroll-step 100
