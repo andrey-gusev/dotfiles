@@ -3,75 +3,439 @@
 set -f
 
 file="$1"
-width="$2"
-height="$3"
+width="${2:-80}"
+height="${3:-24}"
+mode="${6:-preview}"
 
-# Путь к кэшу
+[ -n "$file" ] && [ -e "$file" ] || exit 1
+
+# Путь к кэшу и настройки качества / очистки
 CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/lf"
+CACHE_MAX_AGE_DAYS="${LF_CACHE_MAX_AGE_DAYS:-30}"
+rACHE_MAX_MB="${LF_CACHE_MAX_MB:-0}"               # 0 = без лимита по размеруscope
+OFFICE_MAX_BYTES="${LF_OFFICE_MAX_BYTES:-8388608}" # 8 МБ: выше — быстрый текст без LibreOffice
+PREVIEW_DPI="${LF_PREVIEW_DPI:-150}"
+PREVIEW_JPEG_QUALITY="${LF_JPEG_QUALITY:-88}"      # 0–100 (ImageMagick, pdftoppm)
+VIDEO_THUMB_QUALITY="${LF_VIDEO_THUMB_QUALITY:-8}" # 0–10 (ffmpegthumbnailer)
+VIDEO_SEEK_PCT="${LF_VIDEO_SEEK_PCT:-10}"          # позиция кадра в % для ffmpegthumbnailer
+VIDEO_SEEK_SEC="${LF_VIDEO_SEEK_SEC:-5}"           # fallback-позиция в секундах для ffmpeg
+VIDEO_MAX_WIDTH="${LF_VIDEO_MAX_WIDTH:-1280}"      # ограничение ширины кадра
+PREVIEW_QUALITY_TAG="dpi${PREVIEW_DPI}_q${PREVIEW_JPEG_QUALITY}_vq${VIDEO_THUMB_QUALITY}_vs${VIDEO_SEEK_PCT}"
+CLEAN_STAMP="$CACHE_DIR/.last_clean"
+
 mkdir -p "$CACHE_DIR"
 
-draw() {
-    chafa -s "${width}x${height}" --format sixel --animate off --polite on "$1"
+# Очистка кэша за один проход (без O(N²) и поломки на пробелах в путях)
+cleanup_cache() {
+  now=$(date +%s)
+  if [ -f "$CLEAN_STAMP" ]; then
+    last=$(cat -- "$CLEAN_STAMP" 2>/dev/null || printf '0')
+    case "$last" in
+    '' | *[!0-9]*) last=0 ;;
+    esac
+    [ $((now - last)) -lt 86400 ] && return
+  fi
+  printf '%s\n' "$now" >"$CLEAN_STAMP"
+
+  # Удаляем устаревшие файлы и зависшие временные артефакты
+  find "$CACHE_DIR" -maxdepth 1 -type f ! -name '.last_clean' -mtime "+$CACHE_MAX_AGE_DAYS" -delete 2>/dev/null
+  find "$CACHE_DIR" -maxdepth 1 -type f -name '*.tmp.*' -mmin +60 -delete 2>/dev/null
+
+  if [ "$CACHE_MAX_MB" -gt 0 ] 2>/dev/null; then
+    limit_kb=$((CACHE_MAX_MB * 1024))
+    used_kb=$(find "$CACHE_DIR" -maxdepth 1 -type f ! -name '.last_clean' -printf '%k\n' 2>/dev/null | awk '{s+=$1} END{print s+0}')
+    if [ "${used_kb:-0}" -gt "$limit_kb" ]; then
+      excess_kb=$((used_kb - limit_kb))
+      freed_kb=0
+      find "$CACHE_DIR" -maxdepth 1 -type f ! -name '.last_clean' -printf '%T@ %k %p\n' 2>/dev/null |
+        sort -n |
+        while read -r _mtime f_kb f_path; do
+          [ "$freed_kb" -ge "$excess_kb" ] && break
+          [ -n "$f_path" ] || continue
+          rm -f -- "$f_path"
+          freed_kb=$((freed_kb + f_kb))
+        done
+    fi
+  fi
 }
 
-id=$(stat --printf '%n\0%i\0%F\0%s\0%W\0%Y' -- "$(readlink -f "$file")" | sha256sum | cut -d' ' -f1)
-CACHE="$CACHE_DIR/thumb.$id"
+cleanup_cache
 
-case "$(file --dereference --brief --mime-type -- "$file")" in
-    image/svg+xml)
-        [ ! -f "$CACHE.png" ] && rsvg-convert "$file" -o "$CACHE.png"
-        draw "$CACHE.png" ;;
-    
-    image/x-xcf)
-        [ ! -f "$CACHE.jpg" ] && magick "$file[0]" "$CACHE.jpg"
-        draw "$CACHE.jpg" ;;
-
-    image/gif)
-        draw "$file" ;;
-
-    image/vnd.djvu | image/x-djvu)
-        id=$(stat --printf '%i%s%Y' -- "$(readlink -f "$file")" | sha256sum | awk '{print $1}')
-        CACHE="$CACHE_DIR/thumb.$id.tiff"
-        [ ! -f "$CACHE" ] && ddjvu -format=tiff -page=1 -quality=40 -scale=100 "$file" "$CACHE"
-        draw "$CACHE"
-        ;;
-
-    image/*)
-        draw "$file" ;;
-
-    video/*)
-        [ ! -f "$CACHE.jpg" ] && ffmpegthumbnailer -i "$file" -o "$CACHE.jpg" -s 0
-        draw "$CACHE.jpg" ;;
-
-    */pdf)
-        [ ! -f "$CACHE.jpg" ] && pdftoppm -jpeg -jpegopt quality=10 -f 1 -singlefile "$file" "$CACHE"
-        draw "$CACHE.jpg" ;;
-
-    */epub+zip|*/mobi*)
-        [ ! -f "$CACHE.jpg" ] && gnome-epub-thumbnailer "$file" "$CACHE.jpg"
-        draw "$CACHE.jpg" ;;
-
-	text/troff) man ./ "$1" | col -b ;;
-
-    audio/* | application/octet-stream)
-        # Пробуем достать обложку, если нет - показываем mediainfo
-        if ffmpeg -i "$file" -an -vframes 1 "$CACHE.jpg" -y >/dev/null 2>&1; then
-            draw "$CACHE.jpg"
-        else
-            mediainfo "$file"
-        fi ;;
-
-    text/html) lynx -width="$width" -display_charset=utf-8 -dump "$file" ;;
-    
-    text/* | */xml | application/json)
-        bat -p --theme ansi --color=always "$file" 2>/dev/null || cat "$file" ;;
-
-    application/*zip|application/x-tar|application/x-7z-compressed|application/x-rar)
-        atool --list -- "$file" 2>/dev/null || 7z l "$file" ;;
-
-    application/pgp-encrypted) gpg -d -- "$1" ;;
-    *)
-        mediainfo $file ;;
+# Абсолютный путь защищает утилиты без поддержки '--' от имён файлов, начинающихся с '-'
+real_file=$(readlink -f -- "$file" 2>/dev/null || printf '%s' "$file")
+case "$real_file" in
+/*) ;;
+*) real_file="$PWD/$real_file" ;;
 esac
 
-exit 1
+# Единый ID для кэша: без пути (%n), но с %d (устройство) против коллизий inode между ФС
+stat_sig=$(stat --printf '%d\0%i\0%F\0%s\0%W\0%Y' -- "$real_file" 2>/dev/null)
+if [ -n "$stat_sig" ]; then
+  id=$(printf '%s' "$stat_sig" | sha256sum | cut -d' ' -f1)
+else
+  id=$(printf '%s' "$real_file" | sha256sum | cut -d' ' -f1)
+fi
+CACHE="$CACHE_DIR/thumb.${id}.${PREVIEW_QUALITY_TAG}"
+
+# Временный путь для атомарной записи (сбрасывается при завершении/сигнале)
+TMP_WORK=""
+cleanup_tmp() {
+  [ -n "$TMP_WORK" ] && rm -rf -- "$TMP_WORK"
+}
+trap cleanup_tmp EXIT INT TERM
+
+# Уровень 2 кэша: готовый Sixel под текущую геометрию панели и профиль качества
+draw() {
+  src="$1"
+  [ -f "$src" ] || exit 1
+  sixel_cache="${CACHE_DIR}/sixel.${id}.${width}x${height}.${PREVIEW_QUALITY_TAG}.six"
+
+  if [ ! -f "$sixel_cache" ]; then
+    TMP_WORK="${sixel_cache}.tmp.$$"
+    if chafa -s "${width}x${height}" --format sixel --animate off --polite on \
+      -t 1 --bg black -- "$src" >"$TMP_WORK" 2>/dev/null; then
+      mv -f -- "$TMP_WORK" "$sixel_cache"
+      TMP_WORK=""
+    else
+      rm -f -- "$TMP_WORK"
+      TMP_WORK=""
+      exit 1
+    fi
+  fi
+
+  cat -- "$sixel_cache" || true
+  exit 1 # Оставьте 1 для экономии RAM; замените на 0, чтобы кэшировать Sixel в памяти lf
+}
+
+render_pdf_thumb() {
+  pdf_src="$1"
+  out_jpg="$2"
+  scale_px=$((width * 18))
+  [ "$scale_px" -lt 800 ] && scale_px=800
+
+  magick_cmd=""
+  if command -v magick >/dev/null 2>&1; then
+    magick_cmd="magick"
+  elif command -v convert >/dev/null 2>&1; then
+    magick_cmd="convert"
+  fi
+
+  if command -v mutool >/dev/null 2>&1 && [ -n "$magick_cmd" ]; then
+    tmp_png="${CACHE_DIR}/pdf.${id}.$$.tmp.png"
+    tmp_out="${out_jpg}.tmp.$$.jpg"
+    TMP_WORK="$tmp_png"
+    if mutool draw -F png -r "$PREVIEW_DPI" -o "$tmp_png" "$pdf_src" 1 >/dev/null 2>&1; then
+      if "$magick_cmd" "$tmp_png" -resize "${scale_px}x" -quality "$PREVIEW_JPEG_QUALITY" "$tmp_out" 2>/dev/null && [ -s "$tmp_out" ]; then
+        mv -f -- "$tmp_out" "$out_jpg"
+        rm -f -- "$tmp_png"
+        TMP_WORK=""
+        return 0
+      fi
+      rm -f -- "$tmp_out"
+    fi
+    rm -f -- "$tmp_png"
+    TMP_WORK=""
+  fi
+
+  if command -v pdftoppm >/dev/null 2>&1; then
+    tmp_base="${out_jpg}.tmp.$$"
+    TMP_WORK="${tmp_base}.jpg"
+    if pdftoppm -jpeg -r "$PREVIEW_DPI" -scale-to-x "$scale_px" -scale-to-y -1 \
+      -jpegopt "quality=${PREVIEW_JPEG_QUALITY}" -f 1 -singlefile "$pdf_src" "$tmp_base" >/dev/null 2>&1 && [ -s "${tmp_base}.jpg" ]; then
+      mv -f -- "${tmp_base}.jpg" "$out_jpg"
+      TMP_WORK=""
+      return 0
+    fi
+    rm -f -- "${tmp_base}.jpg"
+    TMP_WORK=""
+  fi
+
+  return 1
+}
+
+render_video_thumb() {
+  vid_src="$1"
+  out_jpg="$2"
+  tmp_out="${out_jpg}.tmp.$$.jpg"
+  TMP_WORK="$tmp_out"
+
+  # 1. Быстрый путь: ffmpegthumbnailer (работает для большинства mp4/mkv)
+  if command -v ffmpegthumbnailer >/dev/null 2>&1; then
+    if ffmpegthumbnailer -i "$vid_src" -o "$tmp_out" \
+      -s "$VIDEO_MAX_WIDTH" -q "$VIDEO_THUMB_QUALITY" -t "${VIDEO_SEEK_PCT}%" >/dev/null 2>&1 &&
+      [ -s "$tmp_out" ]; then
+      mv -f -- "$tmp_out" "$out_jpg"
+      TMP_WORK=""
+      return 0
+    fi
+    rm -f -- "$tmp_out"
+  fi
+
+  # 2. Надёжный fallback: ffmpeg (ранний -ss для быстрого seek + масштаб без апскейла)
+  if command -v ffmpeg >/dev/null 2>&1; then
+    if ffmpeg -hide_banner -loglevel error \
+      -ss "$VIDEO_SEEK_SEC" -i "$vid_src" \
+      -an -frames:v 1 \
+      -vf "scale='min(${VIDEO_MAX_WIDTH},iw)':-2,setsar=1" \
+      -q:v 2 -y "$tmp_out" >/dev/null 2>&1 && [ -s "$tmp_out" ]; then
+      mv -f -- "$tmp_out" "$out_jpg"
+      TMP_WORK=""
+      return 0
+    fi
+    rm -f -- "$tmp_out"
+  fi
+
+  TMP_WORK=""
+  return 1
+}
+
+show_office_fallback() {
+  pandoc -s -t markdown -- "$1" 2>/dev/null ||
+    odt2txt -- "$1" 2>/dev/null ||
+    docx2txt "$1" - 2>/dev/null ||
+    mediainfo -- "$1" 2>/dev/null ||
+    true
+}
+
+show_code() {
+  if command -v bat >/dev/null 2>&1; then
+    bat -p --paging=never --wrap=never --terminal-width="$width" \
+      --theme="${BAT_THEME:-ansi}" --style=numbers,changes \
+      --color=always -- "$1" 2>/dev/null || true
+    return 0
+  fi
+  if command -v batcat >/dev/null 2>&1; then
+    batcat -p --paging=never --wrap=never --terminal-width="$width" \
+      --theme="${BAT_THEME:-ansi}" --style=numbers,changes \
+      --color=always -- "$1" 2>/dev/null || true
+    return 0
+  fi
+  if command -v highlight >/dev/null 2>&1; then
+    highlight -O ansi --force -- "$1" 2>/dev/null || true
+    return 0
+  fi
+  if command -v pygmentize >/dev/null 2>&1; then
+    pygmentize -g -O style=native -- "$1" 2>/dev/null || true
+    return 0
+  fi
+  cat -- "$1" || true
+}
+
+show_meta() {
+  mediainfo -- "$1" 2>/dev/null || file --brief -- "$1" || true
+}
+
+base=$(basename -- "$file")
+base_lower=$(printf '%s' "$base" | tr '[:upper:]' '[:lower:]')
+case "$base_lower" in
+*.*) ext="${base_lower##*.}" ;;
+*) ext="" ;;
+esac
+
+mime=$(file --dereference --brief --mime-type -- "$real_file" 2>/dev/null)
+
+case "$mime" in
+image/svg+xml)
+  if [ ! -f "$CACHE.png" ]; then
+    TMP_WORK="${CACHE}.tmp.$$.png"
+    if rsvg-convert -o "$TMP_WORK" "$real_file" >/dev/null 2>&1 && [ -s "$TMP_WORK" ]; then
+      mv -f -- "$TMP_WORK" "$CACHE.png"
+      TMP_WORK=""
+    else
+      rm -f -- "$TMP_WORK"
+      TMP_WORK=""
+    fi
+  fi
+  [ -f "$CACHE.png" ] && draw "$CACHE.png"
+  show_meta "$real_file"
+  ;;
+
+image/x-xcf)
+  if [ ! -f "$CACHE.jpg" ]; then
+    TMP_WORK="${CACHE}.tmp.$$.jpg"
+    if magick "${real_file}[0]" -quality "$PREVIEW_JPEG_QUALITY" "$TMP_WORK" >/dev/null 2>&1 && [ -s "$TMP_WORK" ]; then
+      mv -f -- "$TMP_WORK" "$CACHE.jpg"
+      TMP_WORK=""
+    else
+      rm -f -- "$TMP_WORK"
+      TMP_WORK=""
+    fi
+  fi
+  [ -f "$CACHE.jpg" ] && draw "$CACHE.jpg"
+  show_meta "$real_file"
+  ;;
+
+image/gif)
+  draw "$real_file"
+  ;;
+
+# image/gif)
+#   if [ "$mode" != "preload" ]; then
+#     # Без записи анимированного потока в постоянный кэш .six
+#     chafa -s "${width}x${height}" --format sixel --animate on --polite on \
+#       -t 1 --bg black -- "$real_file" 2>/dev/null || true
+#     exit 1
+#   fi
+#   draw "$real_file"
+#   ;;
+
+image/vnd.djvu | image/x-djvu)
+  if [ ! -f "$CACHE.tiff" ]; then
+    TMP_WORK="${CACHE}.tmp.$$.tiff"
+    if ddjvu -format=tiff -page=1 -quality=90 -scale=100 "$real_file" "$TMP_WORK" >/dev/null 2>&1 && [ -s "$TMP_WORK" ]; then
+      mv -f -- "$TMP_WORK" "$CACHE.tiff"
+      TMP_WORK=""
+    else
+      rm -f -- "$TMP_WORK"
+      TMP_WORK=""
+    fi
+  fi
+  [ -f "$CACHE.tiff" ] && draw "$CACHE.tiff"
+  show_meta "$real_file"
+  ;;
+
+image/*)
+  draw "$real_file"
+  ;;
+
+video/* | application/x-matroska | application/vnd.matroska | application/mp4)
+  if [ ! -f "$CACHE.jpg" ] && [ "$mode" != "preload" ]; then
+    render_video_thumb "$real_file" "$CACHE.jpg" || true
+  fi
+  if [ -f "$CACHE.jpg" ]; then
+    draw "$CACHE.jpg"
+  fi
+  show_meta "$real_file"
+  ;;
+
+*/pdf)
+  [ ! -f "$CACHE.jpg" ] && render_pdf_thumb "$real_file" "$CACHE.jpg"
+  [ -f "$CACHE.jpg" ] && draw "$CACHE.jpg"
+  show_meta "$real_file"
+  ;;
+
+# Офисные документы: быстрый текст для больших файлов/preload, изолированный LibreOffice для остальных
+application/vnd.openxmlformats-officedocument.* | \
+  application/vnd.oasis.opendocument.* | \
+  application/msword | \
+  application/vnd.ms-excel | \
+  application/vnd.ms-powerpoint | \
+  text/rtf | application/rtf)
+  file_size=$(stat --printf '%s' -- "$real_file" 2>/dev/null || printf '0')
+  if [ ! -f "$CACHE.jpg" ] && [ "$file_size" -le "$OFFICE_MAX_BYTES" ] && [ "$mode" != "preload" ]; then
+    TMP_WORK=$(mktemp -d "${TMPDIR:-/tmp}/lf_lo.XXXXXX")
+    LO_PROFILE="${TMP_WORK}/lo_profile"
+    mkdir -p "$LO_PROFILE"
+    libreoffice --headless \
+      -env:UserInstallation="file://${LO_PROFILE}" \
+      --norestore --nofirststartwizard --nologo \
+      --convert-to pdf --outdir "$TMP_WORK" "$real_file" >/dev/null 2>&1
+    pdf_file="${TMP_WORK}/${base%.*}.pdf"
+    if [ -f "$pdf_file" ]; then
+      render_pdf_thumb "$pdf_file" "$CACHE.jpg"
+    fi
+    rm -rf -- "$TMP_WORK"
+    TMP_WORK=""
+  fi
+  if [ -f "$CACHE.jpg" ]; then
+    draw "$CACHE.jpg"
+  else
+    show_office_fallback "$real_file"
+  fi
+  ;;
+
+*/epub+zip | */mobi*)
+  if [ ! -f "$CACHE.jpg" ]; then
+    TMP_WORK="${CACHE}.tmp.$$.jpg"
+    if gnome-epub-thumbnailer "$real_file" "$TMP_WORK" >/dev/null 2>&1 && [ -s "$TMP_WORK" ]; then
+      mv -f -- "$TMP_WORK" "$CACHE.jpg"
+      TMP_WORK=""
+    else
+      rm -f -- "$TMP_WORK"
+      TMP_WORK=""
+    fi
+  fi
+  [ -f "$CACHE.jpg" ] && draw "$CACHE.jpg"
+  show_meta "$real_file"
+  ;;
+
+text/troff)
+  man -- "$real_file" 2>/dev/null | col -b || true
+  ;;
+
+audio/*)
+  if [ ! -f "$CACHE.jpg" ]; then
+    TMP_WORK="${CACHE}.tmp.$$.jpg"
+    if ffmpeg -i "$real_file" -an -vframes 1 -q:v 2 "$TMP_WORK" -y >/dev/null 2>&1 && [ -s "$TMP_WORK" ]; then
+      mv -f -- "$TMP_WORK" "$CACHE.jpg"
+      TMP_WORK=""
+    else
+      rm -f -- "$TMP_WORK"
+      TMP_WORK=""
+    fi
+  fi
+  [ -f "$CACHE.jpg" ] && draw "$CACHE.jpg"
+  show_meta "$real_file"
+  ;;
+
+text/html)
+  lynx -stdin -force_html -nolist -width="$width" -display_charset=utf-8 -dump <"$real_file" 2>/dev/null || show_code "$real_file"
+  ;;
+
+application/json | */xml | text/x-shellscript | text/x-python | text/x-c* | text/x-java* | text/x-go | text/x-rust)
+  show_code "$real_file"
+  ;;
+
+text/*)
+  case "$ext" in
+  md | markdown | txt | log | rst | adoc)
+    if command -v bat >/dev/null 2>&1; then
+      bat -p --paging=never --terminal-width="$width" --theme="${BAT_THEME:-ansi}" --color=always -- "$real_file" 2>/dev/null || true
+    elif command -v batcat >/dev/null 2>&1; then
+      batcat -p --paging=never --terminal-width="$width" --theme="${BAT_THEME:-ansi}" --color=always -- "$real_file" 2>/dev/null || true
+    else
+      cat -- "$real_file" || true
+    fi
+    ;;
+  *)
+    show_code "$real_file"
+    ;;
+  esac
+  ;;
+
+application/*zip | application/x-tar | application/x-7z-compressed | application/x-rar)
+  atool --list -- "$real_file" 2>/dev/null || 7z l -- "$real_file" 2>/dev/null || true
+  ;;
+
+application/pgp-encrypted)
+  gpg --batch --no-tty --list-packets -- "$real_file" 2>/dev/null || show_meta "$real_file"
+  ;;
+
+*)
+  case "$base_lower" in
+  dockerfile | makefile | cmakelists.txt)
+    show_code "$real_file"
+    ;;
+  *)
+    case "$ext" in
+    mp4 | mkv | m4v | webm)
+      if [ ! -f "$CACHE.jpg" ] && [ "$mode" != "preload" ]; then
+        render_video_thumb "$real_file" "$CACHE.jpg" || true
+      fi
+      [ -f "$CACHE.jpg" ] && draw "$CACHE.jpg"
+      show_meta "$real_file"
+      ;;
+    py | rs | go | js | ts | jsx | tsx | c | h | cpp | hpp | cc | java | kt | rb | php | sh | bash | zsh | fish | lua | vim | toml | yaml | yml | ini | cfg | conf | sql | tf | cmake)
+      show_code "$real_file"
+      ;;
+    *)
+      show_meta "$real_file"
+      ;;
+    esac
+    ;;
+  esac
+  ;;
+esac
+
+# Код 0 включает кэширование текстовых превью в памяти lf
+exit 0
